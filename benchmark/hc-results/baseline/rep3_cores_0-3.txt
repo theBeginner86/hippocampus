@@ -1,0 +1,4 @@
+hippocampus/everysec/coalesce         94088 ops/s | write p50=   346us p99=   1130us | read p50=   253us p99=    962us  logged/submitted=320584/344582 fsyncs=7
+redis/everysec                       128558 ops/s | write p50=   225us p99=    821us | read p50=   224us p99=    818us
+hippocampus/always/coalesce            3173 ops/s | write p50= 19719us p99=  37414us | read p50=   452us p99=   1385us  logged/submitted=9366/10976 fsyncs=1029
+redis/always                           2076 ops/s | write p50= 14772us p99=  31546us | read p50= 14825us p99=  32274us

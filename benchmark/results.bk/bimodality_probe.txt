@@ -1,0 +1,9 @@
+# Console output of the probe (benchmark/exp_bimodality.sh), transcribed verbatim from the
+# build sandbox (1 vCPU shared with the load generator). fsync=always, 64 connections,
+# 90% writes, theta=0.5, MaxInflight=2. Not machine-readable; re-run the script to regenerate.
+co=false rep=1 writes/s= 11626  ops/batch=  1.7  batches= 33220 fsyncs= 33183  entries/fsync=  1.0  w_p50= 1166us
+co=true rep=1  writes/s= 11440  ops/batch=  1.7  batches= 33020 fsyncs= 32984  entries/fsync=  1.0  w_p50= 1418us
+co=false rep=2 writes/s= 35645  ops/batch= 14.4  batches= 12393 fsyncs= 12350  entries/fsync=  1.0  w_p50= 1639us
+co=true rep=2  writes/s= 10495  ops/batch=  1.8  batches= 28799 fsyncs= 28768  entries/fsync=  1.0  w_p50= 3458us
+co=false rep=3 writes/s= 35548  ops/batch= 14.3  batches= 12350 fsyncs= 12325  entries/fsync=  1.0  w_p50= 1628us
+co=true rep=3  writes/s= 11058  ops/batch=  1.8  batches= 31452 fsyncs= 31419  entries/fsync=  1.0  w_p50= 3259us
