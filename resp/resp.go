@@ -1,11 +1,11 @@
 //  Copyright 2024 Pranav Singh
-
+//
 //  Licensed under the Apache License, Version 2.0 (the "License");
 //  you may not use this file except in compliance with the License.
 //  You may obtain a copy of the License at
-
+//
 //      http://www.apache.org/licenses/LICENSE-2.0
-
+//
 //  Unless required by applicable law or agreed to in writing, software
 //  distributed under the License is distributed on an "AS IS" BASIS,
 //  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -19,17 +19,19 @@ import (
 	"io"
 )
 
-// RESP protocol supported types
 const (
 	STRING  = '+'
 	BULK    = '$'
 	ARRAY   = '*'
-	INTEGER = ":"
+	INTEGER = ':'
 	ERROR   = '-'
 )
 
-// represents a RESP value
-// used for serializing/deserializing RESP cmds
+// Value is a decoded or to-be-encoded RESP value.
+//
+// Type is one of: "string", "bulk", "array", "null", "error", "integer".
+// For "error", String carries the message (Bulk is accepted as a fallback so
+// that older call sites that populated Bulk still produce a readable error).
 type Value struct {
 	Type   string
 	String string
@@ -38,10 +40,17 @@ type Value struct {
 	Array  []Value
 }
 
+// Resp is a streaming RESP reader. One Resp must be created per connection
+// and reused for every request on it: it owns a read-ahead buffer, so creating
+// a new one per request silently drops pipelined bytes.
 type Resp struct {
 	reader *bufio.Reader
 }
 
 func NewResp(rd io.Reader) *Resp {
-	return &Resp{reader: bufio.NewReader(rd)}
+	return &Resp{reader: bufio.NewReaderSize(rd, 64*1024)}
 }
+
+// Buffered reports how many bytes are already read ahead. A server uses it to
+// defer flushing replies while more pipelined requests are waiting.
+func (r *Resp) Buffered() int { return r.reader.Buffered() }

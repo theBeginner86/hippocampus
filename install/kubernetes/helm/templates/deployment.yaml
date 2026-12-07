@@ -57,6 +57,25 @@ spec:
               value: "{{ .Values.storage.aofFile }}"
             - name: STORAGE_ENABLE_AOF
               value: "{{ .Values.storage.enableAof }}"
+            - name: STORAGE_AOF_FSYNC
+              value: "{{ .Values.storage.aofFsyncPolicy }}"
+            - name: HIPPOCAMPUS_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.security.existingSecret | default (printf "%s-encryption" (include "hippocampus.fullname" .)) }}
+                  key: key
+            - name: HIPPO_COALESCE
+              value: "{{ .Values.engine.coalesce }}"
+            - name: HIPPO_FOLLOWER_READS
+              value: "{{ .Values.engine.followerReads }}"
+            - name: HIPPO_READ_SCOPE
+              value: "{{ .Values.engine.readScope }}"
+            - name: HIPPO_MAX_INFLIGHT
+              value: "{{ .Values.engine.maxInflight }}"
+            - name: HIPPO_MAX_BATCH
+              value: "{{ .Values.engine.maxBatch }}"
+            - name: HIPPO_BATCH_LINGER_US
+              value: "{{ .Values.engine.batchLingerUs }}"
           {{- if .Values.probe.livenessProbe.enabled }}
           livenessProbe:
             tcpSocket:

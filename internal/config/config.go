@@ -20,6 +20,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ServerMode defines the server operating mode
@@ -60,6 +61,25 @@ type PeerConfig struct {
 }
 
 // StorageConfig holds storage configuration
+// EngineConfig holds the write-path and read-path settings of the engine.
+type EngineConfig struct {
+	// EncryptionKey protects values at rest. Required in cluster mode (every
+	// node must share it); in single mode a key file is generated if unset.
+	EncryptionKey string
+	// Coalesce drops writes superseded within a batch (field-level scopes).
+	Coalesce bool
+	// FollowerReads lets followers serve linearizable reads.
+	FollowerReads bool
+	// ReadScope is the follower read-index granularity: global | key | field.
+	ReadScope string
+	// MaxInflight bounds proposed-but-unapplied log entries (pipeline depth).
+	MaxInflight int
+	// MaxBatch caps operations per log entry.
+	MaxBatch int
+	// BatchLinger waits this long for more writes before closing a batch.
+	BatchLinger time.Duration
+}
+
 type StorageConfig struct {
 	DataDir        string
 	AofFile        string
@@ -82,6 +102,9 @@ type Config struct {
 	Cluster ClusterConfig
 	// Storage configuration
 	Storage StorageConfig
+
+	// Engine configuration
+	Engine EngineConfig
 }
 
 // Load loads configuration from environment variables and flags
@@ -118,6 +141,16 @@ func Load() (*Config, error) {
 		SnapshotDir:    getEnv("STORAGE_SNAPSHOT_DIR", "/data/snapshots"),
 		EnableAof:      getEnvBool("STORAGE_ENABLE_AOF", true),
 		AofFsyncPolicy: getEnv("STORAGE_AOF_FSYNC", "everysec"),
+	}
+
+	cfg.Engine = EngineConfig{
+		EncryptionKey: getEnv("HIPPOCAMPUS_ENCRYPTION_KEY", ""),
+		Coalesce:      getEnvBool("HIPPO_COALESCE", true),
+		FollowerReads: getEnvBool("HIPPO_FOLLOWER_READS", false),
+		ReadScope:     getEnv("HIPPO_READ_SCOPE", "field"),
+		MaxInflight:   getEnvInt("HIPPO_MAX_INFLIGHT", 2),
+		MaxBatch:      getEnvInt("HIPPO_MAX_BATCH", 512),
+		BatchLinger:   time.Duration(getEnvInt("HIPPO_BATCH_LINGER_US", 0)) * time.Microsecond,
 	}
 
 	// Configure cluster if mode is cluster
@@ -157,7 +190,37 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("cluster mode requires at least one peer")
 	}
 
+	switch c.Storage.AofFsyncPolicy {
+	case "always", "everysec", "no":
+	default:
+		return fmt.Errorf("invalid fsync policy %q (want always|everysec|no)", c.Storage.AofFsyncPolicy)
+	}
+
+	switch c.Engine.ReadScope {
+	case "global", "key", "field":
+	default:
+		return fmt.Errorf("invalid read scope %q (want global|key|field)", c.Engine.ReadScope)
+	}
+
+	if c.RAFT.MinElectionTimeout <= 0 || c.RAFT.MaxElectionTimeout < c.RAFT.MinElectionTimeout ||
+		c.RAFT.HeartbeatInterval <= 0 || c.RAFT.HeartbeatInterval*2 > c.RAFT.MinElectionTimeout {
+		return fmt.Errorf("invalid raft timing: need 0 < 2*heartbeat <= min election <= max election")
+	}
+
 	return nil
+}
+
+// OtherPeers returns the configured peers excluding this node. The Helm chart
+// lists every replica (including the node itself) in CLUSTER_PEERS, so the
+// node must filter itself out by ID before computing the cluster size.
+func (c *Config) OtherPeers() []PeerConfig {
+	var out []PeerConfig
+	for _, p := range c.Cluster.Peers {
+		if p.NodeID != c.NodeID {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // IsClusterMode returns true if running in cluster mode

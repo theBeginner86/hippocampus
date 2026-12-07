@@ -1,11 +1,11 @@
 //  Copyright 2024 Pranav Singh
-
+//
 //  Licensed under the Apache License, Version 2.0 (the "License");
 //  you may not use this file except in compliance with the License.
 //  You may obtain a copy of the License at
-
+//
 //      http://www.apache.org/licenses/LICENSE-2.0
-
+//
 //  Unless required by applicable law or agreed to in writing, software
 //  distributed under the License is distributed on an "AS IS" BASIS,
 //  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -28,15 +28,10 @@ func NewWriter(w io.Writer) *Writer {
 }
 
 func (w *Writer) Write(v *Value) error {
-	var bytes = v.Marshal()
-	_, err := w.writer.Write(bytes)
-	if err != nil {
-		return err
-	}
-	return nil
+	_, err := w.writer.Write(v.Marshal())
+	return err
 }
 
-// Marshal() is responsible for delegating the serialization based on value type
 func (v *Value) Marshal() []byte {
 	switch v.Type {
 	case "array":
@@ -45,8 +40,10 @@ func (v *Value) Marshal() []byte {
 		return v.marshalBulk()
 	case "string":
 		return v.marshalString()
+	case "integer":
+		return append(append([]byte{INTEGER}, strconv.Itoa(v.Number)...), '\r', '\n')
 	case "null":
-		return v.marshalNull()
+		return []byte("$-1\r\n")
 	case "error":
 		return v.marshalError()
 	default:
@@ -54,54 +51,39 @@ func (v *Value) Marshal() []byte {
 	}
 }
 
-// marshalString() responsible for serializing string value
 func (v *Value) marshalString() []byte {
-	var bytes []byte
-	bytes = append(bytes, STRING)
-	bytes = append(bytes, v.String...)
-	bytes = append(bytes, '\r', '\n')
-
-	return bytes
+	b := make([]byte, 0, len(v.String)+3)
+	b = append(b, STRING)
+	b = append(b, v.String...)
+	return append(b, '\r', '\n')
 }
 
-// marshalBulk() responsible for serializing bulk value
 func (v *Value) marshalBulk() []byte {
-	var bytes []byte
-	bytes = append(bytes, BULK)
-	bytes = append(bytes, strconv.Itoa(len(v.Bulk))...)
-	bytes = append(bytes, '\r', '\n')
-	bytes = append(bytes, v.Bulk...)
-	bytes = append(bytes, '\r', '\n')
-
-	return bytes
+	b := make([]byte, 0, len(v.Bulk)+16)
+	b = append(b, BULK)
+	b = strconv.AppendInt(b, int64(len(v.Bulk)), 10)
+	b = append(b, '\r', '\n')
+	b = append(b, v.Bulk...)
+	return append(b, '\r', '\n')
 }
 
-// marshalArray() responsible for serializing array value
 func (v *Value) marshalArray() []byte {
-	len := len(v.Array)
-	var bytes []byte
-	bytes = append(bytes, ARRAY)
-	bytes = append(bytes, strconv.Itoa(len)...)
-	bytes = append(bytes, '\r', '\n')
-
-	for i := 0; i < len; i++ {
-		bytes = append(bytes, v.Array[i].Marshal()...)
+	b := []byte{ARRAY}
+	b = strconv.AppendInt(b, int64(len(v.Array)), 10)
+	b = append(b, '\r', '\n')
+	for i := range v.Array {
+		b = append(b, v.Array[i].Marshal()...)
 	}
-
-	return bytes
+	return b
 }
 
-// marshalInteger() responsible for serializing integer value
 func (v *Value) marshalError() []byte {
-	var bytes []byte
-	bytes = append(bytes, ERROR)
-	bytes = append(bytes, v.String...)
-	bytes = append(bytes, '\r', '\n')
-
-	return bytes
-}
-
-// marshalNull() responsible for serializing null value
-func (v *Value) marshalNull() []byte {
-	return []byte("$-1\r\n")
+	msg := v.String
+	if msg == "" {
+		msg = v.Bulk // tolerate call sites that filled Bulk instead of String
+	}
+	b := make([]byte, 0, len(msg)+3)
+	b = append(b, ERROR)
+	b = append(b, msg...)
+	return append(b, '\r', '\n')
 }

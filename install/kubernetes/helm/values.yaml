@@ -118,10 +118,31 @@ cluster:
 
   # Storage configuration
 storage:
+  # aofFile / snapshotDir / enableAof are retained for compatibility but are no
+  # longer used: the write-ahead log lives in server.dataDir and is always on.
   aofFile: "/data/database.aof"
   snapshotDir: "/data/snapshots"
   enableAof: true
+  # always: ack after fsync (group commit); everysec: fsync once per second
+  # (up to ~1s of acknowledged writes can be lost); no: leave it to the OS.
   aofFsyncPolicy: "everysec" # always, everysec, no
+
+# Values are encrypted at rest. In cluster mode every node must share the key.
+security:
+  # Name of an existing Secret with a "key" entry. If empty, a Secret named
+  # <release>-encryption is created (from encryptionKey, else a random value
+  # that is preserved across upgrades).
+  existingSecret: ""
+  encryptionKey: ""
+
+# Engine behaviour (see CHANGES.md)
+engine:
+  coalesce: true         # drop writes superseded within a batch (field-level)
+  followerReads: false   # let followers serve linearizable reads
+  readScope: "field"     # follower read-index granularity: global | key | field
+  maxInflight: 2         # proposed-but-unapplied log entries
+  maxBatch: 512          # operations per log entry
+  batchLingerUs: 0       # extra wait to grow a batch, in microseconds
 
 # Health check probes
 probe:

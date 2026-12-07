@@ -1,11 +1,11 @@
 //  Copyright 2024 Pranav Singh
-
+//
 //  Licensed under the Apache License, Version 2.0 (the "License");
 //  you may not use this file except in compliance with the License.
 //  You may obtain a copy of the License at
-
+//
 //      http://www.apache.org/licenses/LICENSE-2.0
-
+//
 //  Unless required by applicable law or agreed to in writing, software
 //  distributed under the License is distributed on an "AS IS" BASIS,
 //  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -15,101 +15,131 @@
 package resp
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 )
 
-// TODO: deprecate this and use in-build function from bufio
-// readLine() is a helper function to read a line from the reader. This continuosly reads
-// untill it finds \r\n
-func (r *Resp) readLine() (line []byte, length int, err error) {
-	for {
-		byt, err := r.reader.ReadByte()
-		if err != nil {
-			return nil, 0, err
-		}
-		length++
-		line = append(line, byt)
-		// its should be greater than 2 because first 2 bytes are type and length
-		// this would be true when adding \n to line, that is, the last byte
-		// at that point second last character would be \r
-		if len(line) >= 2 && line[len(line)-2] == '\r' {
-			break
-		}
-	}
+const (
+	maxBulkLen  = 512 << 20 // 512 MiB, same cap Redis uses
+	maxArrayLen = 1 << 20
+)
 
-	// return line withouth trailing \r\n as this would be added later by the caller
-	return line[:len(line)-2], length, nil
+// ErrProtocol is returned (wrapped) for malformed input. After a protocol
+// error the stream position is undefined and the connection should be closed.
+var ErrProtocol = errors.New("resp: protocol error")
+
+func protoErr(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrProtocol, fmt.Sprintf(format, a...))
 }
 
-func (r *Resp) readInteger() (integer int, length int, err error) {
-	line, n, err := r.readLine()
+// readLine returns the next CRLF-terminated line without the terminator.
+func (r *Resp) readLine() ([]byte, error) {
+	line, err := r.reader.ReadBytes('\n')
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
+	if len(line) < 2 || line[len(line)-2] != '\r' {
+		return nil, protoErr("line not terminated by CRLF")
+	}
+	return line[:len(line)-2], nil
+}
 
+func (r *Resp) readInteger() (int, error) {
+	line, err := r.readLine()
+	if err != nil {
+		return 0, err
+	}
 	i64, err := strconv.ParseInt(string(line), 10, 64)
 	if err != nil {
-		return 0, length, err
+		return 0, protoErr("bad integer %q", line)
 	}
-	return int(i64), n, nil
+	return int(i64), nil
 }
 
 func (r *Resp) readBulk() (*Value, error) {
-	val := Value{
-		Type: "bulk",
-	}
-	len, _, err := r.readInteger()
+	n, err := r.readInteger()
 	if err != nil {
-		return &val, err
+		return nil, err
 	}
-	bulk := make([]byte, len)
-	r.reader.Read(bulk)
-	val.Bulk = string(bulk)
-
-	r.readLine() // read trailing CRLF
-
-	return &val, nil
-}
-
-// readArray() is the handler for reading an array from the reader
-func (r *Resp) readArray() (*Value, error) {
-	val := Value{
-		Type: "array",
+	if n < 0 {
+		return &Value{Type: "null"}, nil
 	}
-
-	len, _, err := r.readInteger()
-	if err != nil {
-		return &val, err
+	if n > maxBulkLen {
+		return nil, protoErr("bulk length %d exceeds limit", n)
 	}
-	arr := make([]Value, 0)
-	for i := 0; i < len; i++ {
-		val, err := r.Read()
-		if err != nil {
-			return val, err
+	buf := make([]byte, n+2) // payload + CRLF
+	// io.ReadFull matters: a single Read may legally return fewer bytes than
+	// requested (large values, fragmented TCP segments).
+	if _, err := io.ReadFull(r.reader, buf); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
 		}
-		arr = append(arr, *val)
+		return nil, err
 	}
-	val.Array = arr
-	return &val, nil
+	if buf[n] != '\r' || buf[n+1] != '\n' {
+		return nil, protoErr("bulk not terminated by CRLF")
+	}
+	return &Value{Type: "bulk", Bulk: string(buf[:n])}, nil
 }
 
-// Read() is an entry point to read a RESP value
-// based on the type it delegates the requests to the requested handler
+func (r *Resp) readArray() (*Value, error) {
+	n, err := r.readInteger()
+	if err != nil {
+		return nil, err
+	}
+	if n < 0 {
+		return &Value{Type: "null"}, nil
+	}
+	if n > maxArrayLen {
+		return nil, protoErr("array length %d exceeds limit", n)
+	}
+	arr := make([]Value, 0, n)
+	for i := 0; i < n; i++ {
+		v, err := r.Read()
+		if err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+		arr = append(arr, *v)
+	}
+	return &Value{Type: "array", Array: arr}, nil
+}
+
+// Read decodes the next RESP value. It returns io.EOF only when the stream
+// ends cleanly between values.
 func (r *Resp) Read() (*Value, error) {
 	typ, err := r.reader.ReadByte()
 	if err != nil {
-		return &Value{}, err
+		return nil, err
 	}
-
 	switch typ {
 	case ARRAY:
 		return r.readArray()
 	case BULK:
 		return r.readBulk()
+	case STRING:
+		line, err := r.readLine()
+		if err != nil {
+			return nil, err
+		}
+		return &Value{Type: "string", String: string(line)}, nil
+	case ERROR:
+		line, err := r.readLine()
+		if err != nil {
+			return nil, err
+		}
+		return &Value{Type: "error", String: string(line)}, nil
+	case INTEGER:
+		n, err := r.readInteger()
+		if err != nil {
+			return nil, err
+		}
+		return &Value{Type: "integer", Number: n}, nil
 	default:
-		fmt.Printf("Unkown type: %v", string(typ))
-		return &Value{}, nil
+		return nil, protoErr("unknown type byte %q", typ)
 	}
-
 }
